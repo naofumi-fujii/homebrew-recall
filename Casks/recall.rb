@@ -1,6 +1,6 @@
 cask "recall" do
-  version "2.1.27"
-  sha256 "f333b4f1528f75171ff83d4ab5fe4ca61e19f9ab8046eaf2d1838a0e6eb09aba"
+  version "2.1.28"
+  sha256 "00bcd5c864865ada88c7f90235c8f72df729c1981ca64094d34b6ea09a6939d4"
 
   url "https://github.com/naofumi-fujii/recall/releases/download/v#{version}/Recall-v#{version}.zip"
   name "Recall"
