@@ -1,15 +1,22 @@
 name: Update Cask
 
 on:
+  schedule:
+    # Check for a new recall release every hour
+    - cron: "17 * * * *"
   workflow_dispatch:
-    # 手動実行のみ
+
+# Avoid two runs committing the same update at once
+concurrency:
+  group: update-cask
+  cancel-in-progress: false
 
 jobs:
   update:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      pull-requests: write
+      contents: write # push the cask update to main
+      actions: write # keep this scheduled workflow from being disabled (see "Keep schedule alive")
 
     steps:
       - name: Checkout
@@ -18,65 +25,77 @@ jobs:
       - name: Get latest release from recall repo
         id: release
         run: |
-          RELEASE_JSON=$(curl -s https://api.github.com/repos/naofumi-fujii/recall/releases/latest)
+          RELEASE_JSON=$(gh api repos/naofumi-fujii/recall/releases/latest)
           VERSION=$(echo "$RELEASE_JSON" | jq -r '.tag_name' | sed 's/^v//')
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
-          echo "Latest version: $VERSION"
 
-          # Check if VERSION is null or empty
           if [ "$VERSION" = "null" ] || [ -z "$VERSION" ]; then
             echo "Error: Failed to get version from GitHub API"
             exit 1
           fi
 
+          # A release can be published before its zip is uploaded; wait for the next run in that case
+          ASSET="Recall-v${VERSION}.zip"
+          if echo "$RELEASE_JSON" | jq -e --arg name "$ASSET" '.assets | any(.name == $name)' > /dev/null; then
+            echo "asset_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "asset_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::$ASSET is not uploaded yet; skipping until the next run"
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Latest version: $VERSION"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       - name: Get current version
         id: current
         run: |
           CURRENT=$(grep -oP 'version "\K[^"]+' Casks/recall.rb)
-          echo "version=$CURRENT" >> $GITHUB_OUTPUT
+          echo "version=$CURRENT" >> "$GITHUB_OUTPUT"
           echo "Current version: $CURRENT"
 
       - name: Update Cask if version changed
-        if: steps.release.outputs.version != steps.current.outputs.version
+        id: update
+        if: steps.release.outputs.asset_ready == 'true' && steps.release.outputs.version != steps.current.outputs.version
         run: |
           VERSION="${{ steps.release.outputs.version }}"
           URL="https://github.com/naofumi-fujii/recall/releases/download/v${VERSION}/Recall-v${VERSION}.zip"
 
           echo "Downloading $URL to calculate sha256..."
-          SHA256=$(curl -sL "$URL" | sha256sum | awk '{print $1}')
+          curl -fsSL -o recall.zip "$URL"
+          SHA256=$(sha256sum recall.zip | awk '{print $1}')
+          rm recall.zip
           echo "SHA256: $SHA256"
 
-          # Update version
           sed -i "s/version \".*\"/version \"$VERSION\"/" Casks/recall.rb
-
-          # Update sha256
           sed -i "s/sha256 \".*\"/sha256 \"$SHA256\"/" Casks/recall.rb
 
           echo "Updated Casks/recall.rb:"
           cat Casks/recall.rb
+          echo "updated=true" >> "$GITHUB_OUTPUT"
 
-      - name: Create Pull Request
-        if: steps.release.outputs.version != steps.current.outputs.version
+      - name: Commit and push to main
+        if: steps.update.outputs.updated == 'true'
         run: |
           VERSION="${{ steps.release.outputs.version }}"
-          BRANCH="update-recall-v${VERSION}"
 
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Create and switch to new branch
-          git checkout -b "$BRANCH"
-
-          # Commit changes
           git add Casks/recall.rb
           git commit -m "Update recall to v${VERSION}"
+          git push origin HEAD:main
 
-          # Push to remote
-          git push -u origin "$BRANCH"
+      - name: No new release
+        if: steps.update.outputs.updated != 'true'
+        run: echo "Cask is up to date (v${{ steps.current.outputs.version }}); nothing to do"
 
-          # Create draft PR
-          gh pr create --base main -a 'naofumi-fujii' \
-            --title "Update recall to v${VERSION}" \
-            --body "Updates recall cask to version ${VERSION}"
+      # GitHub disables scheduled workflows in public repositories after 60 days
+      # without repository activity. Re-enabling the workflow through the API
+      # resets that timer, so the hourly check keeps running even when recall
+      # has no releases for a while.
+      - name: Keep schedule alive
+        if: github.event_name == 'schedule'
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update-cask.yml/enable"
         env:
           GH_TOKEN: ${{ github.token }}
