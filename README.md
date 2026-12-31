@@ -2,7 +2,7 @@
 
 A Homebrew tap for installing [Recall](https://github.com/naofumi-fujii/recall).
 
-Recall is a clipboard history management app that runs in the macOS menu bar.
+Recall is a clipboard history manager for macOS. It runs in the background and opens when you double-tap the Option key.
 
 ## Installation
 
