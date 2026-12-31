@@ -4,7 +4,7 @@ cask "recall" do
 
   url "https://github.com/naofumi-fujii/recall/releases/download/v#{version}/Recall-v#{version}.zip"
   name "Recall"
-  desc "macOS menu bar clipboard history monitor"
+  desc "Clipboard history manager"
   homepage "https://github.com/naofumi-fujii/recall"
 
   app "Recall.app"
